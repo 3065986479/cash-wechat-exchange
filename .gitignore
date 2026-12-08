@@ -1,0 +1,30 @@
+﻿node_modules/
+dist/
+build/
+__pycache__/
+*.pyc
+*.log
+*.7z
+.DS_Store
+Thumbs.db
+*.dat
+
+# 大体积二进制/字体/文档，不进版本库（仍保留在磁盘上）
+*.pdf
+*.ttf
+*.otf
+*.zip
+
+# 独立仓库的子项目，各自管理版本
+chattools-checkin/
+hyperdown-checkin/
+
+# 本目录里与网站无关的本地项目文件
+/7z-auto-extract/
+/assets/
+/browser-blocker/
+/conic_handbook/
+/listening-player/
+/lumen-newtab/
+/fig_water_ice_pe.py
+/水结冰势能变化.png

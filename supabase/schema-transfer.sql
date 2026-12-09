@@ -249,8 +249,6 @@ begin
   return jsonb_build_object('ok', true, 'status', p_action);
 end $$;
 grant execute on function public.approve_request(text, text, text, boolean) to authenticated;
-grant execute on function public.approve_request(text, text, text) to authenticated;
-grant execute on function public.approve_request(text, text) to authenticated;
 
 -- 13. 标记到账：成功次数 +1，最低起始额度 +50（封顶 500），并推送提醒
 create or replace function public.mark_completed(p_request_id uuid)
@@ -376,8 +374,6 @@ begin
 end $$;
 grant execute on function public.get_request_by_token(text) to anon, authenticated;
 grant execute on function public.approve_request(text, text, text, boolean) to anon;
-grant execute on function public.approve_request(text, text, text) to anon;
-grant execute on function public.approve_request(text, text) to anon;
 
 create or replace function public.mark_request_read(p_token text)
 returns jsonb language plpgsql security definer set search_path = public as $$

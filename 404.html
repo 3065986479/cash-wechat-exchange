@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>快速审批 · 现金换微信钱包</title>
+  <script>
+    // GitHub Pages 把 /s/:code 交给 404.html 处理；动态计算仓库根路径
+    var p = location.pathname;
+    var base = p.indexOf('/s/') >= 0 ? p.split('/s/')[0] + '/' : './';
+    document.write('<base href="' + base + '">');
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="quick-root" class="login-wrap">
+    <div class="login-card"><p class="muted">正在加载申请信息…</p></div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <div id="modal-root"></div>
+  <script type="module" src="quick-approve.js"></script>
+</body>
+</html>

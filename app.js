@@ -4,14 +4,19 @@ import {
   toast, showModal, confirmBox
 } from './ui.js';
 import { renderAdmin } from './admin.js';
+import { renderApply } from './apply.js';
 
 const state = {
   profile: null,
-  view: 'dashboard',
+  config: null,
+  view: 'apply',
   month: currentMonth(),
   records: [],
+  requests: [],
+  codes: [],
   adminTab: 'users'
 };
+export { state };
 
 let renderToken = 0;
 
@@ -185,6 +190,13 @@ function settingsHtml() {
           <div class="form-actions"><button class="btn primary" type="submit">保存新密码</button></div>
         </form>
       </div></section>
+      <section class="panel"><div class="panel-head"><h3>更换头像</h3></div><div class="panel-body">
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px">
+          ${p.avatar_url ? `<img src="${escapeHtml(p.avatar_url)}" style="width:56px;height:56px;border-radius:50%;object-fit:cover">` : '<div class="brand-mark" style="margin:0;width:56px;height:56px">' + escapeHtml((p.display_name || p.username || 'U').slice(0, 1)) + '</div>'}
+          <span class="muted">用户名不可修改，头像可以随时更换</span>
+        </div>
+        <input id="avatar-file" type="file" accept="image/*">
+      </div></section>
     </div>`;
 }
 
@@ -203,6 +215,18 @@ function mountSettings(container) {
       e.target.reset();
     } catch (err) { toast(err.message, 'err'); }
   };
+
+  $('#avatar-file', container).onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const url = await api.uploadFile(file, 'avatars', api.currentUserId());
+      await api.updateAvatar(url);
+      toast('头像已更新', 'ok');
+      await reloadData();
+      mountSettings(container);
+    } catch (err) { toast(err.message, 'err'); }
+  };
 }
 
 function setView(view) {
@@ -212,9 +236,17 @@ function setView(view) {
   render();
 }
 
+export async function reloadData() {
+  state.profile = await api.getProfile(api.currentUserId());
+  state.config = await api.getConfig();
+  state.requests = await api.listRequests({ userId: api.currentUserId() });
+  state.codes = await api.listPaymentCodes();
+}
+
 function render() {
   const container = $('#content');
-  if (state.view === 'dashboard') refreshRecords();
+  container.innerHTML = '<div class="panel"><div class="empty">加载中…</div></div>';
+  if (state.view === 'apply') renderApply(container, state, api, reloadData);
   else if (state.view === 'settings') mountSettings(container);
   else if (state.view === 'admin') renderAdmin(container, state, api);
 }
@@ -222,7 +254,7 @@ function render() {
 async function start() {
   if (!api.getSession()) return showLogin();
   try {
-    state.profile = await api.getProfile(api.currentUserId());
+    await reloadData();
     if (!state.profile) throw new Error('账号资料不存在，请检查数据库初始化是否完成');
     $('#login-view').classList.add('hidden');
     $('#main-view').classList.remove('hidden');
@@ -243,18 +275,50 @@ function showLogin() {
   $('#main-view').classList.add('hidden');
 }
 
+// 登录失败锁定：同一用户名连错 5 次，锁定 15 分钟（前端本地记录）
+const LOCK_KEY = 'ln_login_lock_v1';
+function getLock(name) {
+  try { return JSON.parse(localStorage.getItem(LOCK_KEY) || '{}')[name] || { count: 0, until: 0 }; }
+  catch { return { count: 0, until: 0 }; }
+}
+function setLock(name, value) {
+  const all = JSON.parse(localStorage.getItem(LOCK_KEY) || '{}');
+  all[name] = value;
+  localStorage.setItem(LOCK_KEY, JSON.stringify(all));
+}
+
 $('#login-form').onsubmit = async e => {
   e.preventDefault();
   const btn = $('#login-btn');
   const errEl = $('#login-error');
+  const name = $('#login-username').value.trim();
+  const lock = getLock(name);
   errEl.classList.add('hidden');
+  if (lock.until > Date.now()) {
+    errEl.textContent = `密码连续错误次数过多，请在 ${Math.ceil((lock.until - Date.now()) / 60000)} 分钟后再试`;
+    errEl.classList.remove('hidden');
+    return;
+  }
   btn.disabled = true;
   try {
-    await api.login($('#login-username').value.trim(), $('#login-password').value);
+    await api.login(name, $('#login-password').value);
+    setLock(name, { count: 0, until: 0 });
     e.target.reset();
     await start();
   } catch (err) {
-    errEl.textContent = err.message;
+    let msg = err.message;
+    if (msg.includes('用户名或密码错误')) {
+      const next = { count: lock.count + 1, until: 0 };
+      if (next.count >= 5) {
+        next.until = Date.now() + 15 * 60 * 1000;
+        next.count = 0;
+        msg = '密码连续错误 5 次，已锁定 15 分钟';
+      } else {
+        msg = `用户名或密码错误，还可尝试 ${5 - next.count} 次`;
+      }
+      setLock(name, next);
+    }
+    errEl.textContent = msg;
     errEl.classList.remove('hidden');
   } finally { btn.disabled = false; }
 };

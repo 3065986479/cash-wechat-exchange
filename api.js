@@ -160,3 +160,176 @@ export async function deleteExchange(id) {
   await ensureAuth();
   return request(`/rest/v1/exchanges?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
+
+// ============ 转账申请模块 ============
+export function randomCode(len = 6) {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const arr = new Uint32Array(len);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, n => chars[n % chars.length]).join('');
+}
+
+export function randomToken() {
+  const arr = new Uint32Array(8);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, n => n.toString(16).padStart(8, '0')).join('');
+}
+
+async function rpc(name, args = {}, auth = true) {
+  if (auth) await ensureAuth();
+  return request(`/rest/v1/rpc/${name}`, { method: 'POST', body: args, auth });
+}
+
+// ---------- 配置 ----------
+export async function getConfig() {
+  await ensureAuth();
+  const rows = await request('/rest/v1/app_config?select=*&id=eq.true');
+  return rows[0] || null;
+}
+
+export async function updateConfig(patch) {
+  await ensureAuth();
+  const rows = await request('/rest/v1/app_config?id=eq.true', {
+    method: 'PATCH', body: { ...patch, updated_at: new Date().toISOString() }, prefer: 'return=representation'
+  });
+  return rows[0] || null;
+}
+
+export async function setSecret(key, value) {
+  return rpc('set_secret', { p_key: key, p_value: value });
+}
+
+export async function updateAvatar(url) {
+  return rpc('update_own_avatar', { p_url: url });
+}
+
+// ---------- 收款码 ----------
+export async function listPaymentCodes() {
+  await ensureAuth();
+  return request(`/rest/v1/payment_codes?select=*&user_id=eq.${encodeURIComponent(currentUserId())}&order=created_at.desc`);
+}
+
+export async function createPaymentCode(name, url) {
+  await ensureAuth();
+  const rows = await request('/rest/v1/payment_codes', {
+    method: 'POST', body: { name, url }, prefer: 'return=representation'
+  });
+  return rows[0] || null;
+}
+
+export async function deletePaymentCode(id) {
+  await ensureAuth();
+  return request(`/rest/v1/payment_codes?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function uploadFile(file, bucket, folder) {
+  await ensureAuth();
+  const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+  const path = `${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${path}`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${session.access_token}`,
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-upsert': 'true'
+    },
+    body: file
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`上传失败：${text || res.status}`);
+  }
+  return `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${path}`;
+}
+
+// ---------- 申请 ----------
+export async function listRequests({ userId, from, to } = {}) {
+  await ensureAuth();
+  const params = ['select=*,profiles(username,display_name,avatar_url)', 'order=created_at.desc'];
+  if (userId) params.push(`user_id=eq.${encodeURIComponent(userId)}`);
+  if (from) params.push(`created_at=gte.${encodeURIComponent(from)}`);
+  if (to) params.push(`created_at=lt.${encodeURIComponent(to)}`);
+  return request('/rest/v1/requests?' + params.join('&'));
+}
+
+export async function createRequest(payload) {
+  await ensureAuth();
+  const rows = await request('/rest/v1/requests', {
+    method: 'POST',
+    body: {
+      ...payload,
+      short_code: randomCode(6),
+      approval_token: randomToken(),
+      token_expires_at: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString()
+    },
+    prefer: 'return=representation'
+  });
+  return rows[0] || null;
+}
+
+export async function getRequestByCode(code) {
+  await ensureAuth();
+  const rows = await request(`/rest/v1/requests?select=*,profiles(username,display_name,avatar_url)&short_code=eq.${encodeURIComponent(code)}`);
+  return rows[0] || null;
+}
+
+export async function markRead(id) {
+  await ensureAuth();
+  return request(`/rest/v1/requests?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH', body: { read_at: new Date().toISOString() }, prefer: 'return=representation'
+  });
+}
+
+export async function supplementCode(id, name, url, expected) {
+  return rpc('supplement_payment_code', { p_id: id, p_name: name, p_url: url, p_expected: expected });
+}
+
+export async function approveByToken(token, action, reason = '', confirm = false) {
+  return rpc('approve_request', { p_token: token, p_action: action, p_reason: reason, p_confirm: confirm }, false);
+}
+
+export async function markCompleted(id) {
+  return rpc('mark_completed', { p_request_id: id });
+}
+
+// ---------- 管理员操作 ----------
+export async function adjustMinAmount(userId) {
+  return rpc('adjust_min_amount', { p_user_id: userId });
+}
+
+export async function adminCreateUser(username, password, displayName = '') {
+  return request('/auth/v1/signup', {
+    method: 'POST',
+    body: { email: emailOf(username), password, data: { display_name: displayName || username } },
+    auth: false
+  });
+}
+
+export async function adminDeleteUser(id) {
+  return rpc('admin_delete_user', { p_user_id: id });
+}
+
+export async function adminResetPassword(id, password) {
+  return rpc('admin_reset_password', { p_user_id: id, p_password: password });
+}
+
+export async function logAction(action, target = '', detail = '') {
+  try { await rpc('log_action', { p_action: action, p_target: target, p_detail: detail }); }
+  catch { /* 审计失败不影响主流程 */ }
+}
+
+export async function getAuditLogs() {
+  await ensureAuth();
+  return request('/rest/v1/audit_logs?select=*&order=created_at.desc&limit=300');
+}
+
+// 快速审批链接：无需登录，凭一次性 token 访问
+export async function getRequestByToken(token) {
+  return rpc('get_request_by_token', { p_token: token }, false);
+}
+
+export async function markRequestRead(token) {
+  return rpc('mark_request_read', { p_token: token }, false);
+}
+

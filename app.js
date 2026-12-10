@@ -210,7 +210,7 @@ function mountSettings(container) {
     if (newPwd.length < 6) return toast('新密码至少 6 位', 'err');
     try {
       await api.login(state.profile.username, oldPwd); // 同时验证当前密码并刷新会话
-      await api.changePassword(newPwd);
+      await api.changePassword(oldPwd, newPwd);
       toast('密码修改成功', 'ok');
       e.target.reset();
     } catch (err) { toast(err.message, 'err'); }

@@ -70,6 +70,11 @@ export async function getProfile() {
   return request('/api/auth/me');
 }
 
+// 首页一次性取齐资料/配置/申请记录/收款码
+export async function bootstrap() {
+  return request('/api/bootstrap');
+}
+
 export async function listProfiles() {
   return request('/api/admin/profiles');
 }

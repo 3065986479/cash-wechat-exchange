@@ -237,10 +237,26 @@ function setView(view) {
 }
 
 export async function reloadData() {
-  state.profile = await api.getProfile(api.currentUserId());
-  state.config = await api.getConfig();
-  state.requests = await api.listRequests({ userId: api.currentUserId() });
-  state.codes = await api.listPaymentCodes();
+  // 一次请求取齐全部数据；若后端还是旧版本则退回并发 4 请求
+  try {
+    const data = await api.bootstrap();
+    if (!data || !data.profile) throw new Error('bootstrap unavailable');
+    state.profile = data.profile;
+    state.config = data.config;
+    state.requests = data.requests;
+    state.codes = data.codes;
+    return;
+  } catch { /* 回退 */ }
+  const [profile, config, requests, codes] = await Promise.all([
+    api.getProfile(api.currentUserId()),
+    api.getConfig(),
+    api.listRequests({ userId: api.currentUserId() }),
+    api.listPaymentCodes()
+  ]);
+  state.profile = profile;
+  state.config = config;
+  state.requests = requests;
+  state.codes = codes;
 }
 
 function render() {

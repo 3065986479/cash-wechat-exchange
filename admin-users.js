@@ -48,7 +48,6 @@ export async function renderUsers(container, state, api, refresh, h) {
     const display = $('#uc-display', container).value.trim();
     try {
       await api.adminCreateUser(name, pwd, display);
-      await api.logAction('创建账号', name, '显示名称：' + display);
       toast('账号已创建', 'ok');
       refresh();
     } catch (err) { toast(err.message, 'err'); }
@@ -88,7 +87,6 @@ export async function renderUsers(container, state, api, refresh, h) {
         const role = $('#r-role', modal).value;
         if (p.id === api.currentUserId() && role !== 'admin') throw new Error('不能取消自己的管理员权限');
         await api.updateProfile(p.id, { role });
-        await api.logAction('修改角色', p.username, role);
         toast('角色已更新', 'ok');
         refresh();
       }

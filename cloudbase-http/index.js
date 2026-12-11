@@ -51,6 +51,21 @@ const uid = () => crypto.randomUUID();
 const hex = bytes => Array.from(new Uint8Array(bytes)).map(b => b.toString(16).padStart(2, '0')).join('');
 const randomHex = n => hex(crypto.getRandomValues(new Uint8Array(n)));
 
+// 进程内缓存（函数实例复用时有效）：把每个请求 2~5 次跨境查询压到 0~2 次
+const MEM = { cfg: null, cfgAt: 0, users: new Map(), files: new Map() };
+const CFG_TTL = 60000;
+const USER_TTL = 120000;
+const dropUserCache = token => MEM.users.delete(token);
+const clearUserCache = () => MEM.users.clear();
+
+async function getCfg(env, force) {
+  const t = Date.now();
+  if (!force && MEM.cfg && t - MEM.cfgAt < CFG_TTL) return MEM.cfg;
+  const row = await env.DB.prepare('select * from config where id=1').first();
+  MEM.cfg = row; MEM.cfgAt = t;
+  return row;
+}
+
 async function derive(password, salt) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
   const saltBytes = Uint8Array.from(salt.match(/../g) || [], h => parseInt(h, 16));
@@ -73,10 +88,15 @@ async function auth(request, env) {
   const header = request.headers.get('Authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   if (!token) return null;
-  const session = await env.DB.prepare('select * from sessions where token=? and expires_at>?')
-    .bind(token, Date.now()).first();
-  if (!session) return null;
-  return env.DB.prepare('select * from users where id=?').bind(session.user_id).first();
+  const hit = MEM.users.get(token);
+  if (hit && Date.now() - hit.at < USER_TTL) return hit.user;
+  // 一次查询同时校验会话并取出用户，省掉一次跨境往返
+  const row = await env.DB.prepare(
+    'select u.* from sessions s join users u on u.id=s.user_id where s.token=? and s.expires_at>?'
+  ).bind(token, Date.now()).first();
+  if (!row) { MEM.users.delete(token); return null; }
+  MEM.users.set(token, { user: row, at: Date.now() });
+  return row;
 }
 
 async function addAudit(env, user, action, target = '', detail = '') {
@@ -85,7 +105,7 @@ async function addAudit(env, user, action, target = '', detail = '') {
 }
 
 async function notify(env, title, content) {
-  const cfg = await env.DB.prepare('select pushplus_token from config where id=1').first();
+  const cfg = await getCfg(env);
   if (!cfg?.pushplus_token) return;
   try {
     await fetch('http://www.pushplus.plus/send', {
@@ -120,6 +140,11 @@ async function handle(request, env) {
         return json({ ok: true });
       }
 
+      // 版本探针：部署后可用 /api/health 确认代码已生效
+      if (p === '/api/health' && request.method === 'GET') {
+        return json({ ok: true, build: 'v2-fast', now: Date.now() });
+      }
+
       if (p === '/api/auth/me' && request.method === 'GET') {
         const user = await auth(request, env);
         if (!user) return fail('登录已失效', 401);
@@ -145,6 +170,7 @@ async function handle(request, env) {
         const token = randomHex(32);
         await env.DB.prepare('insert into sessions(token,user_id,expires_at) values(?,?,?)')
           .bind(token, user.id, Date.now() + 7 * 24 * 3600 * 1000).run();
+        MEM.users.set(token, { user, at: Date.now() });
         return json({ access_token: token, user: { id: user.id, username: user.username } });
       }
 
@@ -154,8 +180,34 @@ async function handle(request, env) {
 
       if (p === '/api/auth/logout' && request.method === 'POST') {
         const token = (request.headers.get('Authorization') || '').slice(7);
+        dropUserCache(token);
         await env.DB.prepare('delete from sessions where token=?').bind(token).run();
         return json({ ok: true });
+      }
+
+      // 首页一次性取齐：资料 + 配置 + 申请记录 + 收款码（并发查询，1 个请求搞定）
+      if (p === '/api/bootstrap' && request.method === 'GET') {
+        const guard = needAuth(); if (guard) return guard;
+        const origin = new URL(request.url).origin;
+        const [cfg, all, codeRows] = await Promise.all([
+          getCfg(env),
+          env.DB.prepare(`select r.*, u.display_name, u.username from requests r
+            left join users u on u.id=r.user_id order by r.created_at desc`).all(),
+          env.DB.prepare('select * from codes where user_id=? order by created_at desc').bind(user.id).all()
+        ]);
+        const rows = all.results.filter(r => user.role === 'admin' || r.user_id === user.id).map(r => ({
+          ...r,
+          use_food: !!r.use_food,
+          urgent: !!r.urgent,
+          payment_code_url: origin + '/api/file/' + r.payment_code_file_id,
+          profiles: { display_name: r.display_name, username: r.username }
+        }));
+        return json({
+          profile: { ...user, avatar_url: user.avatar_file_id ? origin + '/api/file/' + user.avatar_file_id : '' },
+          config: publicConfig(cfg),
+          requests: rows,
+          codes: codeRows.results.map(c => ({ ...c, url: origin + '/api/file/' + c.file_id }))
+        });
       }
 
       if (p === '/api/auth/password' && request.method === 'POST') {
@@ -166,6 +218,7 @@ async function handle(request, env) {
         const salt = randomHex(16);
         const hash = await derive(String(b.newPassword || ''), salt);
         await env.DB.prepare('update users set password_salt=?, password_hash=? where id=?').bind(salt, hash, user.id).run();
+        clearUserCache();
         await addAudit(env, user, '修改密码', user.username, '用户自行修改登录密码');
         return json({ ok: true });
       }
@@ -175,6 +228,7 @@ async function handle(request, env) {
         const b = await request.json();
         await env.DB.prepare('update users set avatar_file_id=? where id=?')
           .bind(String(b.url || '').split('/').pop(), user.id).run();
+        clearUserCache();
         return json({ ok: true });
       }
 
@@ -187,7 +241,7 @@ async function handle(request, env) {
 
       if (p === '/api/config' && request.method === 'GET') {
         const guard = needAuth(); if (guard) return guard;
-        const cfg = await env.DB.prepare('select * from config where id=1').first();
+        const cfg = await getCfg(env);
         return json(publicConfig(cfg));
       }
 
@@ -196,6 +250,7 @@ async function handle(request, env) {
         const b = await request.json();
         await env.DB.prepare(`update config set max_single_amount=?, new_user_min_amount=?, fee_rate=?, max_working_days=? where id=1`)
           .bind(Number(b.max_single_amount), Number(b.new_user_min_amount), Number(b.fee_rate), Number(b.max_working_days)).run();
+        MEM.cfg = null;
         await addAudit(env, user, '修改全局配置', 'config', JSON.stringify(b));
         return json({ ok: true });
       }
@@ -204,6 +259,7 @@ async function handle(request, env) {
         const guard = needAdmin() || needAuth(); if (guard) return guard;
         const b = await request.json();
         await env.DB.prepare('update config set pushplus_token=? where id=1').bind(String(b.token || '')).run();
+        MEM.cfg = null;
         await addAudit(env, user, '修改 PushPlus token', 'config', '已更新推送 token');
         return json({ ok: true });
       }
@@ -233,12 +289,14 @@ async function handle(request, env) {
           const salt = randomHex(16);
           const hash = await derive(String(b.password), salt);
           await env.DB.prepare('update users set password_salt=?, password_hash=? where id=?').bind(salt, hash, id).run();
+        clearUserCache();
           await addAudit(env, user, '重置密码', target.username, '管理员重置了用户密码');
           return json({ ok: true });
         }
         if (parts[4] === 'adjust' && request.method === 'POST') {
           const min = Math.min(500, Number(target.min_amount) + 2);
           await env.DB.prepare('update users set min_amount=? where id=?').bind(min, id).run();
+        clearUserCache();
           await addAudit(env, user, '额度微调', target.username, '最低起始额度 +2，当前 ' + min);
           return json({ ok: true, min_amount: min });
         }
@@ -255,6 +313,7 @@ async function handle(request, env) {
           await env.DB.prepare('delete from sessions where user_id=?').bind(id).run();
           await env.DB.prepare('delete from codes where user_id=?').bind(id).run();
           await env.DB.prepare('delete from users where id=?').bind(id).run();
+          clearUserCache();
           await addAudit(env, user, '删除用户', target.username, '');
           return json({ ok: true });
         }
@@ -278,11 +337,23 @@ async function handle(request, env) {
 
       if (p.startsWith('/api/file/') && request.method === 'GET') {
         const id = p.split('/')[3];
-        const file = await env.DB.prepare('select * from files where id=?').bind(id).first();
+        if (!MEM.files) MEM.files = new Map();
+        let file = MEM.files.get(id);
+        if (!file) {
+          file = await env.DB.prepare('select * from files where id=?').bind(id).first();
+          if (file && MEM.files.size < 20) MEM.files.set(id, file);
+        }
         if (!file) return fail('文件不存在', 404);
         const binary = atob(file.data);
         const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
-        return new Response(bytes, { headers: { ...CORS, 'Content-Type': file.mime } });
+        // 文件名是 UUID、内容不变，让浏览器长期缓存，避免每次开页面都重新下载
+        return new Response(bytes, {
+          headers: {
+            ...CORS,
+            'Content-Type': file.mime,
+            'Cache-Control': 'public, max-age=31536000, immutable'
+          }
+        });
       }
 
       if (p === '/api/codes' && request.method === 'GET') {
@@ -328,7 +399,7 @@ async function handle(request, env) {
       if (p === '/api/requests' && request.method === 'POST') {
         const guard = needAuth(); if (guard) return guard;
         const b = await request.json();
-        const cfg = await env.DB.prepare('select * from config where id=1').first();
+        const cfg = await getCfg(env);
         const amount = Number(b.amount);
         if (!(amount > 0) || Math.round(amount) % 10 !== 0) return fail('金额必须是 10 的倍数');
         if (amount > cfg.max_single_amount && !b.urgent) return fail('超过单次上限，请勾选加急/特批');
@@ -383,7 +454,8 @@ async function handle(request, env) {
           if (r.status !== 'approved') return fail('只有已批准的申请才能标记到账');
           const min = Math.min(500, Number(user.min_amount) + 50);
           await env.DB.prepare("update requests set status='completed', completed_at=? where id=?").bind(now(), id).run();
-          await env.DB.prepare('update users set success_count=success_count+1, min_amount=? where id=?')
+          clearUserCache();
+        await env.DB.prepare('update users set success_count=success_count+1, min_amount=? where id=?')
             .bind(min, r.user_id).run();
           const target = await env.DB.prepare('select display_name,username from users where id=?').bind(r.user_id).first();
           await addAudit(env, user, '标记到账', id, `${target?.display_name || target?.username || ''} 已完成，最低起始额度升至 ${min}`);

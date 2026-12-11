@@ -459,7 +459,7 @@ async function handle(request, env) {
 const http = require('http');
 const PORT = 9000;
 const NODE_CORS = {
-  'Access-Control-Allow-Origin': '*',
+  // Access-Control-Allow-Origin 由腾讯云 HTTP 网关自动添加，不要再写，否则重复导致 CORS 失败
   'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
   'Access-Control-Allow-Headers': '*',
   'Access-Control-Expose-Headers': '*'
@@ -489,7 +489,9 @@ http.createServer(async (req, res) => {
     const buffer = Buffer.from(await response.arrayBuffer());
     const out = { ...NODE_CORS };
     response.headers.forEach((v, k) => {
-      if (!['content-encoding', 'content-length', 'transfer-encoding'].includes(k)) out[k] = v;
+      if (k.startsWith('access-control-')) return;
+      if (['content-encoding', 'content-length', 'transfer-encoding'].includes(k)) return;
+      out[k] = v;
     });
     res.writeHead(response.status, out);
     res.end(buffer);

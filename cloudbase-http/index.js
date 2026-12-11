@@ -355,7 +355,7 @@ async function handle(request, env) {
         await addAudit(env, user, '提交转账申请', String(amount),
           '手续费 ' + (Number(b.fee) || 0) + '，FOOD ' + (b.food_content || '无'));
         const site = env.SITE_URL || 'https://3065986479.github.io/cash-wechat-exchange/';
-        const link = site.replace(/\/$/, '') + '/s/' + code + '?t=' + token;
+        const link = site.replace(/\/$/, '') + '/404.html?code=' + code + '&t=' + token;
         await notify(env, '新转账申请待审批',
           `申请人：${user.display_name || user.username}<br>目标金额：${amount}<br>手续费：${Number(b.fee) === 0 ? 'FREE' : b.fee}` +
           `<br>实际到账：${b.actual_amount}<br>期望到账：${b.expected_time}` +

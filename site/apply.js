@@ -156,7 +156,7 @@ function bindApply(container, state, api, reload, ctx) {
         expected_time: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
         urgent
       });
-      await api.logAction('提交转账申请', amount + '', `手续费 ${r.fee}，FOOD ${useFood ? foodText : '无'}`);
+      // 服务端提交时已写审计日志，这里不再重复请求
       toast('申请已提交，等待管理员审批', 'ok');
       await reload();
       renderApply(container, state, api, reload);

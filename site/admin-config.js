@@ -35,7 +35,6 @@ export async function renderConfig(container, state, api, refresh, h) {
     }
     try {
       await api.updateConfig(patch);
-      await api.logAction('修改全局配置', 'app_config', JSON.stringify(patch));
       toast('配置已保存', 'ok');
       refresh();
     } catch (err) { toast(err.message, 'err'); }
@@ -47,7 +46,6 @@ export async function renderConfig(container, state, api, refresh, h) {
     if (!token) return toast('请输入 token', 'err');
     try {
       await api.setSecret('pushplus_token', token);
-      await api.logAction('修改 PushPlus token', 'secrets', '已更新推送 token');
       toast('PushPlus token 已保存', 'ok');
       e.target.reset();
     } catch (err) { toast(err.message, 'err'); }

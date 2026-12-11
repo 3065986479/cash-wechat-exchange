@@ -5,7 +5,7 @@ const CF_DB = process.env.CF_DB || 'ed337f50-c6ab-4e76-b469-1278c9fef706';
 const CF_EMAIL = process.env.CF_EMAIL || '3065986479@qq.com';
 const CF_KEY = process.env.CF_KEY || '';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '3065986479.Admin';
-const SITE_URL = 'https://3065986479.github.io/cash-wechat-exchange/';
+const SITE_URL = 'https://wechat-d2giwwpfm7bb4552e-1557069459.tcloudbaseapp.com/';
 
 async function cfQuery(sql, params) {
   const res = await fetch(
@@ -354,7 +354,7 @@ async function handle(request, env) {
         ).run();
         await addAudit(env, user, '提交转账申请', String(amount),
           '手续费 ' + (Number(b.fee) || 0) + '，FOOD ' + (b.food_content || '无'));
-        const site = env.SITE_URL || 'https://3065986479.github.io/cash-wechat-exchange/';
+        const site = env.SITE_URL || 'https://wechat-d2giwwpfm7bb4552e-1557069459.tcloudbaseapp.com/';
         const link = site.replace(/\/$/, '') + '/404.html?code=' + code + '&t=' + token;
         await notify(env, '新转账申请待审批',
           `申请人：${user.display_name || user.username}<br>目标金额：${amount}<br>手续费：${Number(b.fee) === 0 ? 'FREE' : b.fee}` +

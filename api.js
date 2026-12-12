@@ -162,8 +162,9 @@ export async function markCompleted(id) {
   return request('/api/requests/' + encodeURIComponent(id) + '/complete', { method: 'POST' });
 }
 
-export async function adjustMinAmount(userId) {
-  return request('/api/admin/users/' + encodeURIComponent(userId) + '/adjust', { method: 'POST' });
+export async function adjustMinAmount(userId, min) {
+  const body = min === undefined || min === null || min === '' ? undefined : { min: Number(min) };
+  return request('/api/admin/users/' + encodeURIComponent(userId) + '/adjust', { method: 'POST', body });
 }
 
 export async function adminCreateUser(username, password, displayName = '') {
@@ -187,6 +188,14 @@ export async function logAction(action, target = '', detail = '') {
 
 export async function getAuditLogs() {
   return request('/api/audit');
+}
+
+export async function deleteAuditLog(id) {
+  return request('/api/audit/' + encodeURIComponent(id), { method: 'DELETE' });
+}
+
+export async function clearAuditLogs() {
+  return request('/api/audit', { method: 'DELETE' });
 }
 
 export async function getRequestByToken(token) {

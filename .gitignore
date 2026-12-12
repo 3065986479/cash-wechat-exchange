@@ -9,6 +9,14 @@ __pycache__/
 Thumbs.db
 *.dat
 
+# 部署凭证与本地部署缓存（不要提交）
+cloudbaserc.json
+migrate-token.txt
+.cloudbase-backup/
+
+# 腾讯云/Cloudflare 本地工具脚本的临时目录
+tools/node_modules/
+
 # 大体积二进制/字体/文档，不进版本库（仍保留在磁盘上）
 *.pdf
 *.ttf

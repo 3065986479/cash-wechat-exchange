@@ -314,10 +314,16 @@ async function handle(request, env) {
           return json({ ok: true });
         }
         if (parts[4] === 'adjust' && request.method === 'POST') {
-          const min = Math.min(500, Number(target.min_amount) + 2);
+          const b = await request.json().catch(() => ({}));
+          let min = Math.min(500, Number(target.min_amount) + 2);
+          if (b.min !== undefined && b.min !== null && b.min !== '') {
+            min = Number(b.min);
+            if (!Number.isFinite(min) || min < 0 || min > 500) return fail('额度需在 0~500 之间');
+            min = Math.round(min * 100) / 100;
+          }
           await env.DB.prepare('update users set min_amount=? where id=?').bind(min, id).run();
-        clearUserCache();
-          await addAudit(env, user, '额度微调', target.username, '最低起始额度 +2，当前 ' + min);
+          clearUserCache();
+          await addAudit(env, user, '额度调整', target.username, `最低起始额度从 ${target.min_amount} 调整为 ${min}`);
           return json({ ok: true, min_amount: min });
         }
         if (request.method === 'PATCH') {
@@ -498,6 +504,19 @@ async function handle(request, env) {
         return json(rows.results.map(r => ({ ...r, created_at: r.created_at })));
       }
 
+      // 管理员删除单条或全部审计日志（删除行为本身不再记日志，避免删了又生成）
+      if (p.startsWith('/api/audit/') && request.method === 'DELETE') {
+        const guard = needAdmin() || needAuth(); if (guard) return guard;
+        const id = p.split('/')[3];
+        await env.DB.prepare('delete from audit where id=?').bind(id).run();
+        return json({ ok: true });
+      }
+      if (p === '/api/audit' && request.method === 'DELETE') {
+        const guard = needAdmin() || needAuth(); if (guard) return guard;
+        await env.DB.prepare('delete from audit').run();
+        return json({ ok: true });
+      }
+
       // 快速审批链接：凭一次性 token 免登录访问
       if (p === '/api/public/request' && request.method === 'GET') {
         const token = url.searchParams.get('token') || '';
@@ -568,7 +587,8 @@ http.createServer(async (req, res) => {
   let path = req.url || '/';
   if (!path.startsWith('/api/')) path = '/api' + (path === '/' ? '' : path);
   try {
-    const request = new Request('https://local' + path, {
+    // 用真实网关域名构造请求，保证返回的头像/收款码 URL 可在浏览器加载
+    const request = new Request('https://wechat-d2giwwpfm7bb4552e-1557069459.ap-shanghai.app.tcloudbase.com' + path, {
       method: req.method,
       headers,
       body: ['GET', 'HEAD'].includes(req.method) ? undefined : body

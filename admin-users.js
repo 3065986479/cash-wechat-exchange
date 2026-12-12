@@ -32,6 +32,8 @@ export async function renderUsers(container, state, api, refresh, h) {
           <td>${Number(p.success_count) || 0}</td>
           <td>${used[p.id] || 0} 次</td>
           <td><div class="row-actions">
+            <input type="number" min="0" max="500" step="1" id="min-${escapeHtml(p.id)}" value="${Number(p.min_amount)}" title="直接输入额度" style="width:76px;border:1px solid var(--line);border-radius:8px;padding:6px">
+            <button class="btn ghost small" data-setmin="${escapeHtml(p.id)}">设为额度</button>
             <button class="btn ghost small" data-plus="${escapeHtml(p.id)}">额度 +2</button>
             <button class="btn ghost small" data-pwd="${escapeHtml(p.id)}">重置密码</button>
             <button class="btn ghost small" data-role="${escapeHtml(p.id)}">角色</button>
@@ -39,7 +41,7 @@ export async function renderUsers(container, state, api, refresh, h) {
           </div></td>
         </tr>`).join('')}</tbody></table></div>
     </section>
-    <p class="muted" style="font-size:12px">最低起始额度每成功到账一次自动 +50 元（封顶 500）；管理员手动微调每次 +2 元，所有调整都会写入审计日志。</p>`;
+    <p class="muted" style="font-size:12px">最低起始额度每成功到账一次自动 +50 元（封顶 500）。可直接在输入框填写 0~500 的额度并点「设为额度」，也可用「额度 +2」微调；所有调整都会写入审计日志。</p>`;
 
   $('#u-create', container).onsubmit = async e => {
     e.preventDefault();
@@ -53,10 +55,22 @@ export async function renderUsers(container, state, api, refresh, h) {
     } catch (err) { toast(err.message, 'err'); }
   };
 
+  $$('[data-setmin]', container).forEach(btn => btn.onclick = async () => {
+    const input = $('#min-' + btn.dataset.setmin, container);
+    const val = input ? input.value.trim() : '';
+    const n = Number(val);
+    if (val === '' || !Number.isFinite(n) || n < 0 || n > 500) return toast('请输入 0~500 之间的额度', 'err');
+    try {
+      const v = await api.adjustMinAmount(btn.dataset.setmin, n);
+      toast('最低起始额度已设为 ' + money(v.min_amount ?? v), 'ok');
+      refresh();
+    } catch (err) { toast(err.message, 'err'); }
+  });
+
   $$('[data-plus]', container).forEach(btn => btn.onclick = async () => {
     try {
       const v = await api.adjustMinAmount(btn.dataset.plus);
-      toast('最低起始额度已 +2，当前 ' + money(v), 'ok');
+      toast('最低起始额度已 +2，当前 ' + money(v.min_amount ?? v), 'ok');
       refresh();
     } catch (err) { toast(err.message, 'err'); }
   });
